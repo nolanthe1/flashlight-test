@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flashlight test</title>
+<style>
+:root{color-scheme:dark;--acc:#ffc72c}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d12;color:#f3f1ea;font:17px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;transition:background .05s}
+main{max-width:560px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:34px;line-height:1.05;margin:0 0 6px}
+p{margin:8px 0;color:#c9ccd3}
+button{display:block;width:100%;min-height:56px;margin:12px 0;border-radius:12px;border:2px solid #333a48;background:#151922;color:#f3f1ea;font:600 18px system-ui,sans-serif}
+button.go{background:var(--acc);border-color:var(--acc);color:#1a1400}
+button:disabled{opacity:.4}
+.row{display:flex;gap:10px}.row button{flex:1}
+#log{background:#151922;border:1px solid #262c38;border-radius:12px;padding:12px;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;min-height:60px}
+.big{font-size:22px;font-weight:700;margin:16px 0;min-height:33px}
+video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Flashlight test</h1>
+  <p>Checks whether this phone's flashlight can blink on the beat from a web page. Open it in Safari (iPhone) or Chrome (Android), not inside Instagram or Snapchat.</p>
+
+  <button class="go" id="start">1. Allow camera and find the flashlight</button>
+  <div class="row"><button id="on" disabled>Light on</button><button id="off" disabled>Light off</button></div>
+  <button id="beat" disabled>2. Blink on the beat for 15 seconds (152 BPM)</button>
+
+  <div class="big" id="verdict"></div>
+  <div class="row" id="ask" hidden><button id="yes">Yes, it blinked</button><button id="no">No, it didn't</button></div>
+
+  <p><b>Results</b> (copy these and send them to me):</p>
+  <div id="log"></div>
+  <button id="copy">Copy results</button>
+  <video id="v" playsinline muted autoplay></video>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const lines=[];
+const log=s=>{lines.push(s);$("log").textContent=lines.join("\n")};
+const ua=navigator.userAgent;
+const device=/iPhone|iPad/.test(ua)?"iPhone/iPad, iOS "+((ua.match(/OS (\d+[_\d]*)/)||[])[1]||"?").replace(/_/g,"."):/Android/.test(ua)?"Android "+((ua.match(/Android ([\d.]+)/)||[])[1]||"?"):"Other";
+const browser=/CriOS|Chrome/.test(ua)?"Chrome":/FxiOS|Firefox/.test(ua)?"Firefox":/SamsungBrowser/.test(ua)?"Samsung Internet":/Safari/.test(ua)?"Safari":"Other";
+const inApp=/Instagram|FBAN|FBAV|Snapchat|TikTok|musical_ly/i.test(ua);
+log(`Device: ${device}\nBrowser: ${browser}${inApp?" (inside another app: open in Safari/Chrome instead)":""}`);
+if(!window.isSecureContext)log("Page is not https: the camera won't work. Use the GitHub Pages https link.");
+
+let stream=null,track=null,lit=false,busy=false;
+async function setTorch(on){
+  if(!track)return false;
+  try{await track.applyConstraints({advanced:[{torch:on}]});lit=on;return true}
+  catch(e){try{await track.applyConstraints({torch:on});lit=on;return true}catch(e2){log("Flashlight command refused: "+(e2.name||e2));return false}}
+}
+const caps=t=>{try{return t.getCapabilities?t.getCapabilities():{}}catch(e){return{}}};
+async function open(constraints){const s=await navigator.mediaDevices.getUserMedia({video:constraints,audio:false});const t=s.getVideoTracks()[0];return{s,t}}
+function stop(s){s&&s.getTracks().forEach(t=>t.stop())}
+
+$("start").onclick=async()=>{
+  if(!navigator.mediaDevices?.getUserMedia){log("This browser has no camera access at all.");$("verdict").textContent="❌ No camera access in this browser";return}
+  $("start").disabled=true;$("verdict").textContent="Looking for the flashlight…";
+  try{
+    let o=await open({facingMode:{ideal:"environment"}});
+    let c=caps(o.t);log(`Camera: ${o.t.label||"back camera"} · says flashlight: ${c.torch===undefined?"unknown":c.torch}`);
+    // Some Android phones have several back cameras and only one has the light: try the others
+    if(c.torch!==true&&navigator.mediaDevices.enumerateDevices){
+      const cams=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+      for(const d of cams.slice(0,6)){if(d.deviceId===o.t.getSettings().deviceId)continue;
+        try{stop(o.s);const n=await open({deviceId:{exact:d.deviceId}});const nc=caps(n.t);
+          if(nc.torch===true){o=n;c=nc;log(`Found the flashlight on: ${n.t.label||"another camera"}`);break}else stop(n.s)}catch(e){}}
+      if(!o.t||o.t.readyState!=="live")o=await open({facingMode:{ideal:"environment"}});
+    }
+    stream=o.s;track=o.t;$("v").srcObject=stream;try{await $("v").play()}catch(e){}
+    const t0=performance.now(),ok=await setTorch(true),ms=Math.round(performance.now()-t0);
+    let st;try{st=track.getSettings().torch}catch(e){}
+    log(`Turn-on command: ${ok?"accepted":"refused"} (${ms} ms) · phone reports light: ${st===undefined?"unknown":st} · (only your eyes can confirm)`);
+    setTimeout(()=>setTorch(false),800);
+    $("on").disabled=$("off").disabled=$("beat").disabled=false;
+    $("verdict").textContent=ok?"Did the flashlight turn on for a moment?":"❌ This phone refused the flashlight";
+    $("ask").hidden=!ok;
+  }catch(e){log("Camera error: "+(e.name||"")+" "+(e.message||""));$("verdict").textContent=e.name==="NotAllowedError"?"❌ Camera permission was denied. Allow it in settings and reload.":"❌ Couldn't open the camera";$("start").disabled=false}
+};
+$("on").onclick=()=>setTorch(true);
+$("off").onclick=()=>setTorch(false);
+$("yes").onclick=()=>{log("Person says: flashlight turned on ✅");$("verdict").textContent="✅ Flashlight works. Now try the beat test.";$("ask").hidden=true};
+$("no").onclick=()=>{log("Person says: flashlight did NOT turn on ❌");$("verdict").textContent="❌ Flashlight doesn't work here: this phone would use the white screen flash.";$("ask").hidden=true};
+
+$("beat").onclick=async()=>{
+  if(busy)return;busy=true;$("beat").disabled=true;
+  const beat=60000/152,start=performance.now();let n=0,lagSum=0,lagMax=0,fails=0;
+  while(performance.now()-start<15000){
+    const due=start+n*beat;await new Promise(r=>setTimeout(r,Math.max(0,due-performance.now())));
+    document.body.style.background="#fff";
+    const a=performance.now();const ok=await setTorch(true);const lag=performance.now()-a;
+    if(!ok)fails++;lagSum+=lag;lagMax=Math.max(lagMax,lag);
+    await new Promise(r=>setTimeout(r,Math.min(150,beat/2)));
+    document.body.style.background="";await setTorch(false);n++;
+  }
+  const avg=Math.round(lagSum/n);
+  log(`Beat test: ${n} blinks, average delay ${avg} ms, worst ${Math.round(lagMax)} ms, refused ${fails}`);
+  $("verdict").textContent=fails?"❌ Some blinks were refused":avg<120?"✅ Blinks fast enough for the beat":"⚠️ Works but lags behind the beat";
+  $("ask").hidden=false;$("verdict").textContent+=" · Did the light blink each time?";
+  busy=false;$("beat").disabled=false;
+};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(lines.join("\n"));$("copy").textContent="Copied ✓"}catch(e){$("copy").textContent="Select the text above to copy"}};
+document.addEventListener("visibilitychange",()=>{if(document.hidden){setTorch(false)}});
+}
+</script>
+</body>
+</html>
